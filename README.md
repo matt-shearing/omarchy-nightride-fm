@@ -1,5 +1,7 @@
 # Nightride FM for Omarchy
 
+![Nightride FM station list in the Omarchy bar](preview.png)
+
 Play [Nightride FM](https://nightride.fm) from the Omarchy bar. No browser tab.
 
 This plugin is unofficial and is not affiliated with Nightride FM. It talks to the same public streams and now-playing feed the website uses. Support the station on [Patreon](https://www.patreon.com/nightridefm) if you listen.

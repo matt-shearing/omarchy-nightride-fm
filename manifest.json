@@ -6,7 +6,8 @@
   "author": "contra",
   "license": "MIT",
   "description": "Play Nightride FM and Rekt Network stations from the Omarchy bar, with live now-playing.",
-  "homepage": "https://nightride.fm",
+  "homepage": "https://github.com/matt-shearing/omarchy-nightride-fm",
+  "repository": "https://github.com/matt-shearing/omarchy-nightride-fm",
   "keywords": [
     "radio",
     "nightride",
