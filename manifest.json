@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 1,
+  "id": "contra.nightride",
+  "name": "Nightride FM",
+  "version": "1.0.0",
+  "author": "contra",
+  "license": "MIT",
+  "description": "Play Nightride FM and Rekt Network stations from the Omarchy bar, with live now-playing.",
+  "homepage": "https://nightride.fm",
+  "keywords": [
+    "radio",
+    "nightride",
+    "synthwave",
+    "mpv",
+    "media"
+  ],
+  "kinds": [
+    "service",
+    "bar-widget"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "service": "Service.qml",
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Nightride FM",
+    "description": "Station picker and player for Nightride FM",
+    "category": "Media",
+    "aliases": [
+      "nightride",
+      "synthwave",
+      "radio",
+      "rekt"
+    ],
+    "allowMultiple": false,
+    "defaultSection": "center",
+    "defaults": {
+      "showNowPlaying": true,
+      "maxLabelWidth": 180,
+      "defaultStation": "nightride",
+      "format": "mp3"
+    },
+    "schema": [
+      {
+        "key": "showNowPlaying",
+        "type": "boolean",
+        "label": "Show now-playing on the bar",
+        "description": "When a station is playing, show artist and title next to the icon. The tooltip always has it.",
+        "defaultValue": true
+      },
+      {
+        "key": "maxLabelWidth",
+        "type": "integer",
+        "label": "Bar label width (px)",
+        "min": 80,
+        "max": 360,
+        "step": 10,
+        "defaultValue": 180
+      },
+      {
+        "key": "defaultStation",
+        "type": "enum",
+        "label": "Default station",
+        "options": [
+          "nightride",
+          "chillsynth",
+          "datawave",
+          "spacesynth",
+          "darksynth",
+          "horrorsynth",
+          "ebsm",
+          "rekt",
+          "rektory",
+          "rektify",
+          "d-notive"
+        ],
+        "defaultValue": "nightride",
+        "description": "Used the first time you press play, before a station has been chosen."
+      },
+      {
+        "key": "format",
+        "type": "enum",
+        "label": "Stream format",
+        "options": [
+          "mp3",
+          "ogg"
+        ],
+        "defaultValue": "mp3",
+        "description": "mp3 is 320 kbps, matching the site. ogg is Opus, lighter on the network. The player falls back to the other format if the first fails."
+      }
+    ]
+  }
+}

@@ -1,0 +1,361 @@
+#!/bin/bash
+# Control the detached mpv instance that plays Nightride FM streams.
+
+set -u
+
+STREAM_BASE="https://stream.nightride.fm"
+KNOWN='^(nightride|chillsynth|datawave|spacesynth|darksynth|horrorsynth|ebsm|rekt|rektory|rektify|d-notive)$'
+RUNTIME="${XDG_RUNTIME_DIR:-/tmp}/contra-nightride"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/contra-nightride"
+SOCK="$RUNTIME/mpv.sock"
+PIDFILE="$RUNTIME/mpv.pid"
+STATE="$STATE_DIR/state.json"
+
+mkdir -p "$RUNTIME" "$STATE_DIR"
+
+need() {
+  command -v "$1" >/dev/null 2>&1 || {
+    fail "missing $1"
+    exit 1
+  }
+}
+
+json_out() {
+  local running="$1" paused="$2" station="$3" volume="$4" format="$5" error="$6"
+  local playing=false
+  if [[ $running == true && $paused == false ]]; then
+    playing=true
+  fi
+  jq -n \
+    --argjson ok true \
+    --argjson running "$running" \
+    --argjson paused "$paused" \
+    --argjson playing "$playing" \
+    --arg station "$station" \
+    --argjson volume "$volume" \
+    --arg format "$format" \
+    --arg error "$error" \
+    '{ok:$ok,running:$running,paused:$paused,playing:$playing,station:$station,volume:$volume,format:$format,error:$error}'
+}
+
+fail() {
+  local msg="$1"
+  local station="${2:-}"
+  local volume="${3:-80}"
+  local format="${4:-mp3}"
+  jq -n \
+    --argjson ok false \
+    --argjson running false \
+    --argjson paused false \
+    --argjson playing false \
+    --arg station "$station" \
+    --argjson volume "$volume" \
+    --arg format "$format" \
+    --arg error "$msg" \
+    '{ok:$ok,running:$running,paused:$paused,playing:$playing,station:$station,volume:$volume,format:$format,error:$error}'
+  return 1
+}
+
+read_saved() {
+  if [[ -f $STATE ]]; then
+    SAVED_STATION=$(jq -r '.station // empty' "$STATE" 2>/dev/null || true)
+    SAVED_VOLUME=$(jq -r '.volume // 80' "$STATE" 2>/dev/null || echo 80)
+    SAVED_FORMAT=$(jq -r '.format // "mp3"' "$STATE" 2>/dev/null || echo mp3)
+  else
+    SAVED_STATION=""
+    SAVED_VOLUME=80
+    SAVED_FORMAT=mp3
+  fi
+  [[ $SAVED_VOLUME =~ ^[0-9]+$ ]] || SAVED_VOLUME=80
+  (( SAVED_VOLUME < 0 )) && SAVED_VOLUME=0
+  (( SAVED_VOLUME > 100 )) && SAVED_VOLUME=100
+  if [[ $SAVED_FORMAT != ogg ]]; then
+    SAVED_FORMAT=mp3
+  fi
+}
+
+mpv_rpc() {
+  local payload="$1"
+  printf '%s\n' "$payload" | socat -t 2 - UNIX-CONNECT:"$SOCK" 2>/dev/null
+}
+
+mpv_alive() {
+  [[ -S $SOCK ]] || return 1
+  local reply
+  reply=$(mpv_rpc '{"command":["get_property","idle-active"]}') || return 1
+  [[ -n $reply ]]
+}
+
+kill_stale() {
+  if [[ -f $PIDFILE ]]; then
+    local pid
+    pid=$(cat "$PIDFILE" 2>/dev/null || true)
+    if [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null; then
+      kill "$pid" 2>/dev/null || true
+      sleep 0.1
+      kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null || true
+    fi
+    rm -f "$PIDFILE"
+  fi
+  rm -f "$SOCK"
+}
+
+start_mpv() {
+  local volume="$1"
+  if mpv_alive; then
+    return 0
+  fi
+  need mpv
+  need socat
+  need jq
+  kill_stale
+  mpv \
+    --no-video \
+    --force-window=no \
+    --idle=yes \
+    --keep-open=no \
+    --no-terminal \
+    --no-osc \
+    --no-input-default-bindings \
+    --input-ipc-server="$SOCK" \
+    --title="Nightride FM" \
+    --force-media-title="Nightride FM" \
+    --user-agent="NightrideFM-Omarchy/1.0" \
+    --ytdl=no \
+    --audio-display=no \
+    --volume="$volume" \
+    --really-quiet \
+    </dev/null >/dev/null 2>&1 &
+  echo $! >"$PIDFILE"
+  disown $! 2>/dev/null || true
+  local i
+  for i in $(seq 1 50); do
+    if mpv_alive; then
+      return 0
+    fi
+    sleep 0.05
+  done
+  return 1
+}
+
+query_paused() {
+  local reply
+  reply=$(mpv_rpc '{"command":["get_property","pause"]}') || { echo true; return; }
+  if echo "$reply" | jq -e '.data == false' >/dev/null 2>&1; then
+    echo false
+  else
+    echo true
+  fi
+}
+
+query_volume() {
+  local reply vol
+  reply=$(mpv_rpc '{"command":["get_property","volume"]}') || { echo "$SAVED_VOLUME"; return; }
+  vol=$(echo "$reply" | jq -r '.data // empty' 2>/dev/null || true)
+  if [[ $vol =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    printf '%.0f\n' "$vol"
+  else
+    echo "$SAVED_VOLUME"
+  fi
+}
+
+write_and_print() {
+  local running="$1" paused="$2" station="$3" volume="$4" format="$5" error="$6"
+  local out
+  out=$(json_out "$running" "$paused" "$station" "$volume" "$format" "$error")
+  printf '%s\n' "$out" >"$STATE"
+  printf '%s\n' "$out"
+}
+
+load_url() {
+  local url="$1"
+  local payload reply
+  payload=$(jq -nc --arg u "$url" '{command:["loadfile",$u,"replace"]}')
+  reply=$(mpv_rpc "$payload") || return 1
+  echo "$reply" | jq -e '.error == "success"' >/dev/null 2>&1 || return 1
+  payload=$(jq -nc '{command:["set_property","pause",false]}')
+  mpv_rpc "$payload" >/dev/null || true
+  return 0
+}
+
+wait_playing() {
+  local i reply
+  for i in $(seq 1 25); do
+    reply=$(mpv_rpc '{"command":["get_property","idle-active"]}') || true
+    if echo "$reply" | jq -e '.data == false' >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 0.1
+  done
+  return 1
+}
+
+cmd_play() {
+  local station="${1:-}"
+  local format="${2:-}"
+  read_saved
+  [[ -n $station ]] || station="$SAVED_STATION"
+  [[ -n $station ]] || station="nightride"
+  [[ -n $format ]] || format="$SAVED_FORMAT"
+  if [[ $format != ogg ]]; then
+    format=mp3
+  fi
+  if [[ ! $station =~ $KNOWN ]]; then
+    fail "unknown station" "$station" "$SAVED_VOLUME" "$format"
+    return 1
+  fi
+  if ! start_mpv "$SAVED_VOLUME"; then
+    fail "mpv did not start" "$station" "$SAVED_VOLUME" "$format"
+    return 1
+  fi
+  local primary="$STREAM_BASE/${station}.${format}"
+  local fallback_fmt=ogg
+  if [[ $format == ogg ]]; then
+    fallback_fmt=mp3
+  fi
+  local fallback="$STREAM_BASE/${station}.${fallback_fmt}"
+  if load_url "$primary" && wait_playing; then
+    :
+  elif load_url "$fallback" && wait_playing; then
+    format="$fallback_fmt"
+  else
+    fail "could not open stream" "$station" "$SAVED_VOLUME" "$format"
+    return 1
+  fi
+  local paused volume
+  paused=$(query_paused)
+  volume=$(query_volume)
+  write_and_print true "$paused" "$station" "$volume" "$format" ""
+}
+
+cmd_pause() {
+  read_saved
+  if ! mpv_alive; then
+    write_and_print false true "${SAVED_STATION}" "$SAVED_VOLUME" "$SAVED_FORMAT" ""
+    return 0
+  fi
+  mpv_rpc '{"command":["set_property","pause",true]}' >/dev/null || true
+  local volume
+  volume=$(query_volume)
+  write_and_print true true "${SAVED_STATION}" "$volume" "$SAVED_FORMAT" ""
+}
+
+cmd_unpause() {
+  read_saved
+  if ! mpv_alive; then
+    cmd_play "$SAVED_STATION" "$SAVED_FORMAT"
+    return
+  fi
+  mpv_rpc '{"command":["set_property","pause",false]}' >/dev/null || true
+  local paused volume
+  paused=$(query_paused)
+  volume=$(query_volume)
+  write_and_print true "$paused" "${SAVED_STATION}" "$volume" "$SAVED_FORMAT" ""
+}
+
+cmd_toggle() {
+  read_saved
+  if ! mpv_alive; then
+    cmd_play "$SAVED_STATION" "$SAVED_FORMAT"
+    return
+  fi
+  local paused
+  paused=$(query_paused)
+  if [[ $paused == true ]]; then
+    cmd_unpause
+  else
+    cmd_pause
+  fi
+}
+
+cmd_stop() {
+  read_saved
+  kill_stale
+  write_and_print false true "${SAVED_STATION}" "$SAVED_VOLUME" "$SAVED_FORMAT" ""
+}
+
+cmd_volume() {
+  local value="${1:-}"
+  read_saved
+  if [[ ! $value =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    fail "volume must be 0-100" "$SAVED_STATION" "$SAVED_VOLUME" "$SAVED_FORMAT"
+    return 1
+  fi
+  local volume
+  volume=$(printf '%.0f\n' "$value")
+  (( volume < 0 )) && volume=0
+  (( volume > 100 )) && volume=100
+  if mpv_alive; then
+    local payload
+    payload=$(jq -nc --argjson v "$volume" '{command:["set_property","volume",$v]}')
+    mpv_rpc "$payload" >/dev/null || true
+    volume=$(query_volume)
+    local paused
+    paused=$(query_paused)
+    write_and_print true "$paused" "$SAVED_STATION" "$volume" "$SAVED_FORMAT" ""
+  else
+    write_and_print false true "$SAVED_STATION" "$volume" "$SAVED_FORMAT" ""
+  fi
+}
+
+cmd_title() {
+  local title="${1:-Nightride FM}"
+  read_saved
+  if mpv_alive; then
+    local payload
+    payload=$(jq -nc --arg t "$title" '{command:["set_property","force-media-title",$t]}')
+    mpv_rpc "$payload" >/dev/null || true
+    local paused volume
+    paused=$(query_paused)
+    volume=$(query_volume)
+    write_and_print true "$paused" "$SAVED_STATION" "$volume" "$SAVED_FORMAT" ""
+  else
+    write_and_print false true "$SAVED_STATION" "$SAVED_VOLUME" "$SAVED_FORMAT" ""
+  fi
+}
+
+cmd_status() {
+  read_saved
+  if mpv_alive; then
+    local paused volume
+    paused=$(query_paused)
+    volume=$(query_volume)
+    write_and_print true "$paused" "$SAVED_STATION" "$volume" "$SAVED_FORMAT" ""
+  else
+    if [[ -f $PIDFILE ]]; then
+      kill_stale
+    fi
+    write_and_print false true "$SAVED_STATION" "$SAVED_VOLUME" "$SAVED_FORMAT" ""
+  fi
+}
+
+usage() {
+  cat <<'EOF'
+Usage: nightride-player <command> [args]
+
+Commands:
+  play [station] [mp3|ogg]
+  pause
+  unpause
+  toggle
+  stop
+  volume <0-100>
+  title <text>
+  status
+EOF
+}
+
+cmd="${1:-}"
+shift || true
+case "$cmd" in
+play) cmd_play "${1:-}" "${2:-}" ;;
+pause) cmd_pause ;;
+unpause) cmd_unpause ;;
+toggle) cmd_toggle ;;
+stop) cmd_stop ;;
+volume) cmd_volume "${1:-}" ;;
+title) cmd_title "${1:-}" ;;
+status) cmd_status ;;
+-h|--help|help|"") usage; exit 0 ;;
+*) fail "unknown command: $cmd"; exit 1 ;;
+esac
