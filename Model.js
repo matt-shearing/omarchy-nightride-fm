@@ -173,3 +173,57 @@ function metaFor(map, stationId) {
   var row = map[String(stationId || "")]
   return row && typeof row === "object" ? row : null
 }
+
+var VISUALIZERS = [
+  { id: "off", name: "Off" },
+  { id: "bars", name: "Bars" },
+  { id: "wave", name: "Wave" },
+  { id: "dots", name: "Dots" },
+  { id: "pulse", name: "Pulse" }
+]
+
+function normalizeVisualizer(id) {
+  var s = String(id || "").toLowerCase()
+  for (var i = 0; i < VISUALIZERS.length; i++) {
+    if (VISUALIZERS[i].id === s) return s
+  }
+  return "off"
+}
+
+function visualizerName(id) {
+  var want = normalizeVisualizer(id)
+  for (var i = 0; i < VISUALIZERS.length; i++) {
+    if (VISUALIZERS[i].id === want) return VISUALIZERS[i].name
+  }
+  return "Off"
+}
+
+function nextVisualizer(id) {
+  var want = normalizeVisualizer(id)
+  for (var i = 0; i < VISUALIZERS.length; i++) {
+    if (VISUALIZERS[i].id === want)
+      return VISUALIZERS[(i + 1) % VISUALIZERS.length].id
+  }
+  return "bars"
+}
+
+function parseLevels(line) {
+  var parts = String(line || "").split(";")
+  var next = []
+  for (var i = 0; i < parts.length; i++) {
+    if (parts[i] === "") continue
+    var value = parseInt(parts[i], 10)
+    next.push(isNaN(value) ? 0 : Math.max(0, Math.min(1, value / 100)))
+  }
+  return next
+}
+
+function parseVisualizerFile(raw) {
+  try {
+    var data = JSON.parse(String(raw || "").trim())
+    if (!data || typeof data !== "object") return "off"
+    return normalizeVisualizer(data.style || data.visualizer)
+  } catch (e) {
+    return "off"
+  }
+}

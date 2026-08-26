@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "contra.nightride",
   "name": "Nightride FM",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "contra",
   "license": "MIT",
   "description": "Play Nightride FM and Rekt Network stations from the Omarchy bar, with live now-playing.",
@@ -40,7 +40,8 @@
       "showNowPlaying": true,
       "maxLabelWidth": 180,
       "defaultStation": "nightride",
-      "format": "mp3"
+      "format": "mp3",
+      "visualizer": "off"
     },
     "schema": [
       {
@@ -89,6 +90,20 @@
         ],
         "defaultValue": "mp3",
         "description": "mp3 is 320 kbps, matching the site. ogg is Opus, lighter on the network. The player falls back to the other format if the first fails."
+      },
+      {
+        "key": "visualizer",
+        "type": "enum",
+        "label": "Visualizer",
+        "options": [
+          "off",
+          "bars",
+          "wave",
+          "dots",
+          "pulse"
+        ],
+        "defaultValue": "off",
+        "description": "Spectrum style on the bar chip and in the panel. Off draws nothing and does not capture audio. Cycle from the panel with the waveform button or V."
       }
     ]
   }

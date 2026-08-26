@@ -25,17 +25,22 @@ Item {
     return u.replace(/\/$/, "")
   }
   readonly property string playerBin: root.pluginDir + "/bin/nightride-player"
-  readonly property string statePath: {
+  readonly property string spectrumBin: root.pluginDir + "/bin/nightride-spectrum"
+  readonly property string stateDir: {
     var home = Quickshell.env("HOME") || ""
     var stateHome = Quickshell.env("XDG_STATE_HOME")
     var dir = (stateHome && stateHome !== "") ? stateHome : (home + "/.local/state")
-    return dir + "/contra-nightride/state.json"
+    return dir + "/contra-nightride"
   }
+  readonly property string statePath: root.stateDir + "/state.json"
+  readonly property string vizPath: root.stateDir + "/visualizer.json"
 
   property var status: Model.emptyStatus()
   property var nowPlaying: ({})
   property var pending: []
   property string pendingTitle: ""
+  property string visualizer: "off"
+  property var levels: []
 
   readonly property bool running: status.running === true
   readonly property bool paused: status.paused === true
@@ -56,6 +61,8 @@ Item {
     function stop(): string { root.stop(); return "ok" }
     function station(id: string): string { root.play(id); return "ok" }
     function volume(value: string): string { root.setVolume(Number(value)); return "ok" }
+    function visualizer(id: string): string { root.setVisualizer(id); return root.visualizer }
+    function cycleVisualizer(): string { root.cycleVisualizer(); return root.visualizer }
     function status(): string {
       return JSON.stringify({
         ok: root.status.ok,
@@ -66,7 +73,8 @@ Item {
         volume: root.volume,
         format: root.format,
         error: root.error,
-        nowPlaying: root.currentLine
+        nowPlaying: root.currentLine,
+        visualizer: root.visualizer
       })
     }
   }
@@ -140,6 +148,28 @@ Item {
     return Model.metaFor(root.nowPlaying, id)
   }
 
+  function setVisualizer(id) {
+    var next = Model.normalizeVisualizer(id)
+    if (next === root.visualizer) return
+    root.visualizer = next
+    if (next === "off") root.levels = []
+    root.writeVisualizer()
+  }
+
+  function cycleVisualizer() {
+    root.setVisualizer(Model.nextVisualizer(root.visualizer))
+  }
+
+  function writeVisualizer() {
+    if (vizWrite.running) return
+    vizWrite.command = [
+      "python3", "-c",
+      "import json, os, sys\npath, style = sys.argv[1], sys.argv[2]\nos.makedirs(os.path.dirname(path), exist_ok=True)\nopen(path, 'w').write(json.dumps({'style': style}) + '\\n')",
+      root.vizPath, root.visualizer
+    ]
+    vizWrite.running = true
+  }
+
   Process {
     id: playerProc
     stdout: StdioCollector {
@@ -185,6 +215,36 @@ Item {
     printErrors: false
     onLoaded: root.applyStatus(text())
     onFileChanged: reload()
+  }
+
+  FileView {
+    id: vizFile
+    path: root.vizPath
+    watchChanges: true
+    printErrors: false
+    onLoaded: {
+      var next = Model.parseVisualizerFile(text())
+      if (next !== root.visualizer) {
+        root.visualizer = next
+        if (next === "off") root.levels = []
+      }
+    }
+    onFileChanged: reload()
+  }
+
+  Process { id: vizWrite }
+
+  Process {
+    id: spectrumProc
+    running: root.visualizer !== "off" && root.playing
+    command: [root.spectrumBin]
+    stdout: SplitParser {
+      onRead: function(line) {
+        var next = Model.parseLevels(line)
+        if (next.length > 0) root.levels = next
+      }
+    }
+    onRunningChanged: if (!running) root.levels = []
   }
 
   Timer {

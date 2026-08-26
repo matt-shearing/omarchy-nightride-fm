@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Emit a 24-band 0-100 spectrum from the default sink monitor.
+
+Prints cava-compatible lines:  n;n;n;...\\n  to stdout. No extra packages.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import signal
+import struct
+import subprocess
+import sys
+
+RATE = 48000
+CHUNK = 2048
+BARS = 24
+F_MIN = 40.0
+F_MAX = 12000.0
+
+
+def default_monitor() -> str:
+    sink = subprocess.check_output(["pactl", "get-default-sink"], text=True).strip()
+    if not sink:
+        raise RuntimeError("no default sink")
+    return sink + ".monitor"
+
+
+def hann(n: int) -> list[float]:
+    if n <= 1:
+        return [1.0]
+    return [0.5 - 0.5 * math.cos(2.0 * math.pi * i / (n - 1)) for i in range(n)]
+
+
+def band_freqs(count: int) -> list[float]:
+    lo, hi = math.log(F_MIN), math.log(F_MAX)
+    return [math.exp(lo + (hi - lo) * i / (count - 1)) for i in range(count)]
+
+
+def goertzel(samples: list[float], freq: float, rate: int) -> float:
+    w = 2.0 * math.pi * freq / rate
+    coeff = 2.0 * math.cos(w)
+    s0 = 0.0
+    s1 = 0.0
+    s2 = 0.0
+    for x in samples:
+        s0 = x + coeff * s1 - s2
+        s2 = s1
+        s1 = s0
+    power = s1 * s1 + s2 * s2 - coeff * s1 * s2
+    return power if power > 0 else 0.0
+
+
+def open_capture():
+    device = "@DEFAULT_MONITOR@"
+    try:
+        device = default_monitor()
+    except Exception:
+        pass
+    return subprocess.Popen(
+        [
+            "parec",
+            f"--device={device}",
+            "--raw",
+            f"--rate={RATE}",
+            "--channels=1",
+            "--format=s16le",
+            "--latency-msec=50",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def main() -> int:
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    try:
+        capture = open_capture()
+    except Exception as exc:
+        print(f"nightride-spectrum: {exc}", file=sys.stderr)
+        return 1
+    if capture.stdout is None:
+        return 1
+
+    window = hann(CHUNK)
+    freqs = band_freqs(BARS)
+    peak = 1e-6
+    need = CHUNK * 2  # s16le
+    buf = b""
+
+    try:
+        while True:
+            chunk = capture.stdout.read(need - len(buf) if need - len(buf) > 0 else need)
+            if not chunk:
+                break
+            buf += chunk
+            while len(buf) >= need:
+                raw, buf = buf[:need], buf[need:]
+                samples = struct.unpack("<" + "h" * CHUNK, raw)
+                windowed = [samples[i] / 32768.0 * window[i] for i in range(CHUNK)]
+                bands = [goertzel(windowed, f, RATE) for f in freqs]
+                loudest = max(bands) if bands else 0.0
+                peak = max(peak * 0.96, loudest, 1e-8)
+                out = []
+                for power in bands:
+                    mag = math.sqrt(power / peak) if peak > 0 else 0.0
+                    out.append(str(max(0, min(100, int(mag * 100)))))
+                sys.stdout.write(";".join(out) + "\n")
+                sys.stdout.flush()
+    finally:
+        capture.terminate()
+        try:
+            capture.wait(timeout=1)
+        except Exception:
+            capture.kill()
+    return 0
+
+
+if __name__ == "__main__":
+    os._exit(main())

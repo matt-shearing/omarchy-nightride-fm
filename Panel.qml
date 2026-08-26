@@ -15,6 +15,7 @@ Panel {
   readonly property real maxLabelWidth: Number(setting("maxLabelWidth", 180))
   readonly property string defaultStation: String(setting("defaultStation", "nightride") || "nightride")
   readonly property string streamFormat: String(setting("format", "mp3")) === "ogg" ? "ogg" : "mp3"
+  readonly property string visualizer: player ? player.visualizer : Model.normalizeVisualizer(setting("visualizer", "off"))
 
   readonly property bool playing: player ? player.playing : false
   readonly property bool running: player ? player.running : false
@@ -38,6 +39,7 @@ Panel {
   readonly property string glyphPause: String.fromCodePoint(0xF03E4)
   readonly property string glyphStop: String.fromCodePoint(0xF04DB)
   readonly property string glyphExternal: String.fromCodePoint(0xF03CC)
+  readonly property string glyphWave: String.fromCodePoint(0xF147D)
 
   readonly property string chipLabel: {
     if (currentLine !== "") return currentLine
@@ -89,8 +91,30 @@ Panel {
     if (station) playStation(station.id)
   }
 
+  function persistSettings(values) {
+    var entry = { id: root.moduleName }
+    for (var existing in root.settings)
+      if (existing !== "id") entry[existing] = root.settings[existing]
+    for (var key in values) entry[key] = values[key]
+    root.settings = entry
+    if (root.bar && root.bar.shell && typeof root.bar.shell.updateEntryInline === "function")
+      root.bar.shell.updateEntryInline(root.moduleName, entry)
+  }
+
+  function cycleVisualizer() {
+    if (!player) return
+    player.cycleVisualizer()
+    persistSettings({ visualizer: player.visualizer })
+  }
+
   onStationIdChanged: {
     if (!cursorActive && stationId) focusIndex = Model.stationIndex(stationId)
+  }
+
+  Component.onCompleted: {
+    var fromSettings = root.settings && root.settings.visualizer
+    if (fromSettings && player)
+      player.setVisualizer(fromSettings)
   }
 
   Row {
@@ -113,6 +137,31 @@ Panel {
       onWheelMoved: function(delta) {
         if (!root.player) return
         root.player.nudgeVolume(delta > 0 ? 5 : -5)
+      }
+    }
+
+    Visualizer {
+      id: chipViz
+      visible: root.visualizer !== "off" && root.playing && !(root.bar && root.bar.vertical)
+      width: visible ? Style.space(36) : 0
+      height: button.implicitHeight
+      compact: true
+      style: root.visualizer
+      levels: root.player ? root.player.levels : []
+      foreground: root.contentFg
+      MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
+        onClicked: function(mouse) {
+          if (mouse.button === Qt.MiddleButton) root.playPause()
+          else if (mouse.button === Qt.RightButton) root.stop()
+          else root.toggle()
+        }
+        onWheel: function(wheel) {
+          if (!root.player) return
+          root.player.nudgeVolume(wheel.angleDelta.y > 0 ? 5 : -5)
+          wheel.accepted = true
+        }
       }
     }
 
@@ -175,6 +224,7 @@ Panel {
         if (text === "s" || text === "S") { root.stop(); return }
         if (text === "p" || text === "P") { root.playPause(); return }
         if (text === "o" || text === "O") { root.openSite(root.stationId); return }
+        if (text === "v" || text === "V") { root.cycleVisualizer(); return }
         if (text >= "1" && text <= "9") {
           var slot = parseInt(text, 10) - 1
           if (slot < root.allStations.length) {
@@ -254,6 +304,19 @@ Panel {
             bordered: true
             onClicked: root.openSite(root.stationId)
           }
+          Button {
+            text: root.glyphWave
+            tooltipText: "Visualizer · " + Model.visualizerName(root.visualizer)
+              + " — click for " + Model.visualizerName(Model.nextVisualizer(root.visualizer))
+            fontSize: Style.font.icon
+            foreground: root.contentFg
+            fontFamily: root.contentFont
+            horizontalPadding: Style.spacing.controlPaddingX
+            verticalPadding: Style.spacing.controlPaddingY
+            bordered: true
+            active: root.visualizer !== "off"
+            onClicked: root.cycleVisualizer()
+          }
         }
 
         RowLayout {
@@ -279,6 +342,16 @@ Panel {
             value: root.player ? root.player.volume : 80
             onReleased: function(v) { if (root.player) root.player.setVolume(v) }
           }
+        }
+
+        Visualizer {
+          width: parent.width
+          height: root.visualizer === "off" ? 0 : Style.space(56)
+          visible: root.visualizer !== "off"
+          compact: false
+          style: root.visualizer
+          levels: root.player ? root.player.levels : []
+          foreground: root.contentFg
         }
 
         Text {
